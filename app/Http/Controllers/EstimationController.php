@@ -2396,6 +2396,7 @@ public function getInvoice($reference)
                           ->leftjoin('clients', 'clients.id', 'estimations.client_name')
                           ->where('invoices.branch_id', Auth::user()->branch_id)
                           ->where('invoices.estimate_ref', '=', $id)
+                          ->where('estimations.profoma_invoice', '!=', null)
                           ->get();
                           
             $labours = DB::table('labour_estimations')
