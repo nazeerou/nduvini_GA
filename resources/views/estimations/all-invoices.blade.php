@@ -1540,9 +1540,10 @@
                                                 @endif
                                                  {{-- DELETE PERMISSION --}}
                                                @if(isset($permission_lookup['delete-job-cards-invoices']))
-                                                    <a class="inv-act inv-act-delete"
+                                                    <a class="inv-act inv-act-delete delete-invoice-btn"
                                                        href="{{ url('invoices/delete-invoice/delete/'.$product->reference) }}"
-                                                       onclick="return confirm('Are you sure you want to delete this item?');"
+                                                       data-invoice="{{ $product->invoice_number }}"
+                                                       data-client="{{ $product->client_name ?: $product->customer_name }}"
                                                        title="Delete Invoice">
                                                         <i class="fa fa-trash"></i>
                                                     </a>
@@ -2564,6 +2565,36 @@
                 return clientData.indexOf(currentClientFilter.toUpperCase()) !== -1;
             });
         }
+
+        /* ============================================================
+         * DELETE INVOICE — SWEETALERT CONFIRMATION
+         * Uses the existing SweetAlert v1 callback API in this view.
+         * ============================================================ */
+        $(document).on('click', '.delete-invoice-btn', function(e) {
+            e.preventDefault();
+
+            var deleteUrl = $(this).attr('href');
+            var invoiceNo = $(this).data('invoice') || 'this invoice';
+            var clientName = $(this).data('client') || 'this customer';
+
+            swal({
+                title: "Delete Invoice?",
+                text: "Are you sure you want to delete Invoice #" +
+                      invoiceNo + " belonging to " + clientName +
+                      "? This action cannot be undone.",
+                type: "warning",
+                showCancelButton: true,
+                confirmButtonColor: "#d33",
+                confirmButtonText: "Yes, Delete Invoice",
+                cancelButtonText: "Cancel",
+                closeOnConfirm: false,
+                showLoaderOnConfirm: true
+            }, function(isConfirm) {
+                if (isConfirm) {
+                    window.location.href = deleteUrl;
+                }
+            });
+        });
 
         function showSpinner() { $('#invTableLoading').addClass('show'); }
         function hideSpinner() { $('#invTableLoading').removeClass('show'); }

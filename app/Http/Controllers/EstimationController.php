@@ -2461,14 +2461,114 @@ public function getInvoice($reference)
           }
 
 
-   public function deleteInvoice($id){
+//    public function deleteInvoice($id){
 
-    $products = Invoice::where('reference', $id);
+//     $products = Invoice::where('estimate_ref', $id);
 
-    $products->delete();
+//     $products->delete();
 
-  return redirect()->back()->with('error', 'Invoice deleted successful');
-  }
+//   return redirect()->back()->with('error', 'Invoice deleted successful');
+//   }
+
+public function deleteInvoice($id)
+{
+    DB::beginTransaction();
+
+    try {
+
+        // =====================================================
+        // 1. GET INVOICE RECORDS BEFORE DELETION
+        // =====================================================
+
+        $invoiceRows = Invoice::where('estimate_ref', $id)->get();
+
+        if ($invoiceRows->isEmpty()) {
+            DB::rollBack();
+
+            return redirect()->back()
+                ->with('error', 'Invoice not found.');
+        }
+
+        // =====================================================
+        // 2. CAPTURE INVOICE DETAILS
+        // =====================================================
+
+        $firstInvoice = $invoiceRows->first();
+
+        $invoiceNo = $firstInvoice->invoice_number
+                   ?? $firstInvoice->invoice_no
+                   ?? '—';
+
+        $clientName = $firstInvoice->client_name
+                    ?? $firstInvoice->customer_name
+                    ?? '—';
+
+        $vehicle = $firstInvoice->vehicle_reg
+                 ?? '—';
+
+        $totalAmount = $invoiceRows->sum('total_amount');
+
+        // =====================================================
+        // 3. DELETE INVOICE RECORDS
+        // =====================================================
+
+        $deleted = Invoice::where('estimate_ref', $id)->delete();
+
+        // =====================================================
+        // 4. PREPARE CRITICAL ACTIVITY LOG
+        // =====================================================
+
+        $subject = 'Invoice deleted';
+
+        $description = 'Invoice "' . $invoiceNo .
+            '" for reference "' . $id .
+            '" was permanently deleted. ' .
+            'Client: ' . $clientName .
+            ', Vehicle: ' . $vehicle .
+            ', Total Amount: ' . number_format((float) $totalAmount, 2) .
+            '. Records deleted: ' . $deleted . '.';
+
+        // =====================================================
+        // 5. WRITE CRITICAL AUDIT LOG
+        // =====================================================
+
+        AuditLogger::log(
+            $subject,
+            'delete',
+            'invoices',
+            null,
+            [
+                'reference'          => $id,
+                'invoice_number'     => $invoiceNo,
+                'client'             => $clientName,
+                'vehicle_reg'        => $vehicle,
+                'total_amount'       => $totalAmount,
+                'records_deleted'    => $deleted,
+                'invoice_rows'       => $invoiceRows->toArray(),
+            ],
+            [],
+            $description,
+            true,
+            $id
+        );
+
+        // =====================================================
+        // 6. COMMIT TRANSACTION
+        // =====================================================
+
+        DB::commit();
+
+        return redirect()->back()
+            ->with('message', 'Invoice deleted successfully.');
+
+    } catch (\Throwable $e) {
+
+        DB::rollBack();
+
+        return redirect()->back()
+            ->with('error', 'Invoice deletion failed: ' . $e->getMessage());
+    }
+}
 
   public function deleteJobCard($id)
     {

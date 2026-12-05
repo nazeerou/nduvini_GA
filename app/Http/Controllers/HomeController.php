@@ -159,19 +159,32 @@ class HomeController extends Controller
            JOB CARDS
            Assumption: `job_cards` (branch_id, status, is_billed)
         ============================================================ */
-        $pending_jobs = $this->safeCount('job_cards', [
-            'branch_id' => $branchId, 'status' => 'pending',
-        ]);
-        $vehicles_in_service = $this->safeCount('job_cards', [
-            'branch_id' => $branchId, 'status' => 'in_progress',
-        ]);
-        $completed_jobs = $this->safeCount('job_cards', [
-            'branch_id' => $branchId, 'status' => 'completed',
-        ]);
-        $unbilled_jobs = $this->safeCount('job_cards', [
-            'branch_id' => $branchId, 'is_billed' => 0,
-        ]);
+    $currentYear = now()->year;
 
+$pending_jobs = DB::table('estimations')
+    ->where('branch_id', $branchId)
+    ->whereNull('job_card_no')
+    // ->whereYear('created_date', $currentYear)
+    ->count();
+
+$vehicles_in_service = DB::table('job_cards')
+    ->where('branch_id', $branchId)
+    ->where('status', '0')
+    // ->whereYear('created_date', $currentYear)
+    ->count();
+
+
+$completed_jobs = DB::table('job_cards')
+    ->where('branch_id', $branchId)
+    ->where('status', '1')
+    // ->whereYear('created_date', $currentYear)
+    ->count();
+
+$unbilled_jobs = DB::table('job_cards')
+    ->where('branch_id', $branchId)
+    ->whereNull('invoice_no')
+    // ->whereYear('created_date', $currentYear)
+    ->count();
         /* ============================================================
            ACCOUNTING & FINANCE
            Assumption: `purchases.status`, `payments.status`, `invoices.status`
