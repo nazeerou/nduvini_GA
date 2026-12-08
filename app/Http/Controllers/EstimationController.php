@@ -269,142 +269,109 @@ $permission_lookup = $modules->flatMap(function ($module) {
 }
 
     
-    public function getAllInvoices() {
 
-        $role = Role::find(Auth::user()->role_id);
-        $clients = DB::table('clients')
-                  ->select('*')
-                  ->where('clients.branch_id', Auth::user()->branch_id)
-                  ->get();
-       $labours = DB::table('labours')
-                  ->select('*')
-                  ->get();
-      $products = DB::table('price_lists')
-            ->select('price_lists.id', 'items.item_name', 'clients.client_name', 'products.part_number', 'products.purchasing_price', 'price_lists.sale_price', 'brands.title', 'products.quantity', 'products.model')
-            ->leftjoin('products', 'products.pid', 'price_lists.prod_id')
-            ->join('items', 'items.id', 'products.product_id')
-            ->join('brands', 'brands.id', 'products.brand_id')
-            ->leftjoin('clients', 'price_lists.client_id', 'clients.id')
-            ->where('price_lists.branch_id', Auth::user()->branch_id)
-            ->where('price_lists.client_id', '0')
-            ->get();
+public function getAllInvoices()
+{
+    $role = Role::find(Auth::user()->role_id);
+    $branchId = Auth::user()->branch_id;
 
-    
-            $branchId = Auth::user()->branch_id;
+    /*
+    |--------------------------------------------------------------------------
+    | 1. Page data
+    |--------------------------------------------------------------------------
+    */
+    $clients = DB::table('clients')
+        ->where('clients.branch_id', $branchId)
+        ->get();
 
-/*
-|--------------------------------------------------------------------------
-| 1. Calculate labour totals per estimation
-|--------------------------------------------------------------------------
-*/
-$labourTotals = DB::table('labour_estimations')
-    ->select([
-        'estimate_reference',
-        DB::raw('SUM(total_amount) AS total_labour')
-    ])
-    ->groupBy('estimate_reference');
+    $labours = DB::table('labours')
+        ->select('*')
+        ->get();
 
+    $products = DB::table('price_lists')
+        ->select(
+            'price_lists.id',
+            'items.item_name',
+            'clients.client_name',
+            'products.part_number',
+            'products.purchasing_price',
+            'price_lists.sale_price',
+            'brands.title',
+            'products.quantity',
+            'products.model'
+        )
+        ->leftJoin('products', 'products.pid', '=', 'price_lists.prod_id')
+        ->join('items', 'items.id', '=', 'products.product_id')
+        ->join('brands', 'brands.id', '=', 'products.brand_id')
+        ->leftJoin('clients', 'price_lists.client_id', '=', 'clients.id')
+        ->where('price_lists.branch_id', $branchId)
+        ->where('price_lists.client_id', '0')
+        ->get();
 
-/*
-|--------------------------------------------------------------------------
-| 2. Calculate estimation totals
-|--------------------------------------------------------------------------
-*/
-$estimationTotals = DB::table('estimations')
-    ->leftJoinSub($labourTotals, 'labour_totals', function ($join) {
-        $join->on(
-            'labour_totals.estimate_reference',
-            '=',
-            'estimations.reference'
-        );
-    })
-    ->select([
-        'estimations.reference',
+    /*
+    |--------------------------------------------------------------------------
+    | 2. Calculate labour totals per estimation
+    |--------------------------------------------------------------------------
+    */
+    $labourTotals = DB::table('labour_estimations')
+        ->select([
+            'estimate_reference',
+            DB::raw('SUM(total_amount) AS total_labour')
+        ])
+        ->groupBy('estimate_reference');
 
-        DB::raw('MAX(estimations.profoma_invoice) AS profoma_invoice'),
+    /*
+    |--------------------------------------------------------------------------
+    | 3. Calculate estimation totals
+    | VAT is deliberately excluded here because it belongs to invoices.
+    |--------------------------------------------------------------------------
+    */
+    $estimationTotals = DB::table('estimations')
+        ->leftJoinSub($labourTotals, 'labour_totals', function ($join) {
+            $join->on(
+                'labour_totals.estimate_reference',
+                '=',
+                'estimations.reference'
+            );
+        })
+        ->select([
+            'estimations.reference',
 
-        DB::raw('MAX(estimations.model) AS model'),
+            DB::raw('MAX(estimations.profoma_invoice) AS profoma_invoice'),
+            DB::raw('MAX(estimations.model) AS model'),
+            DB::raw('MAX(estimations.job_card_no) AS job_card_no'),
+            DB::raw('MAX(estimations.customer_name) AS customer_name'),
+            DB::raw('MAX(estimations.vehicle_reg) AS vehicle_reg'),
+            DB::raw('MAX(estimations.client_name) AS client_name'),
 
-        DB::raw('MAX(estimations.job_card_no) AS job_card_no'),
-
-        DB::raw('MAX(estimations.customer_name) AS customer_name'),
-
-        DB::raw('MAX(estimations.vehicle_reg) AS vehicle_reg'),
-
-        DB::raw('MAX(estimations.client_name) AS client_name'),
-
-        // Gross materials
-        DB::raw('
-            SUM(
-                COALESCE(estimations.selling_price, 0) *
-                COALESCE(estimations.qty, 0)
-            ) AS total_materials
-        '),
-
-        // Total discount
-        DB::raw('
-            SUM(COALESCE(estimations.total_discount, 0))
-            AS total_discount
-        '),
-
-        // Labour
-        DB::raw('
-            COALESCE(MAX(labour_totals.total_labour), 0)
-            AS total_labour
-        '),
-
-        // TEMESA rate
-        DB::raw('
-            MAX(COALESCE(estimations.temesa_fee, 0))
-            AS temesa_rate
-        '),
-
-        // VAT rate
-        DB::raw('
-            MAX(COALESCE(estimations.vat_amount, 0))
-            AS vat_rate
-        '),
-
-        /*
-         * Materials after discount
-         */
-        DB::raw('
-            (
+            // Gross materials
+            DB::raw('
                 SUM(
                     COALESCE(estimations.selling_price, 0) *
                     COALESCE(estimations.qty, 0)
-                )
-                -
+                ) AS total_materials
+            '),
+
+            // Total discount
+            DB::raw('
                 SUM(COALESCE(estimations.total_discount, 0))
-            ) AS materials_after_discount
-        '),
+                AS total_discount
+            '),
 
-        /*
-         * TEMESA amount:
-         * (Materials after discount + Labour) * TEMESA rate
-         */
-        DB::raw('
-            (
-                (
-                    SUM(
-                        COALESCE(estimations.selling_price, 0) *
-                        COALESCE(estimations.qty, 0)
-                    )
-                    -
-                    SUM(COALESCE(estimations.total_discount, 0))
-                    +
-                    COALESCE(MAX(labour_totals.total_labour), 0)
-                )
-                *
+            // Labour
+            DB::raw('
+                COALESCE(MAX(labour_totals.total_labour), 0)
+                AS total_labour
+            '),
+
+            // TEMESA rate
+            DB::raw('
                 MAX(COALESCE(estimations.temesa_fee, 0))
-            ) AS temesa_amount
-        '),
+                AS temesa_rate
+            '),
 
-        /*
-         * Total before VAT
-         */
-        DB::raw('
-            (
+            // Materials after discount
+            DB::raw('
                 (
                     SUM(
                         COALESCE(estimations.selling_price, 0) *
@@ -412,21 +379,29 @@ $estimationTotals = DB::table('estimations')
                     )
                     -
                     SUM(COALESCE(estimations.total_discount, 0))
-                    +
-                    COALESCE(MAX(labour_totals.total_labour), 0)
-                )
-                *
-                (
-                    1 + MAX(COALESCE(estimations.temesa_fee, 0))
-                )
-            ) AS total_before_vat
-        '),
+                ) AS materials_after_discount
+            '),
 
-        /*
-         * Grand total including VAT
-         */
-        DB::raw('
-            (
+            // TEMESA amount
+            DB::raw('
+                (
+                    (
+                        SUM(
+                            COALESCE(estimations.selling_price, 0) *
+                            COALESCE(estimations.qty, 0)
+                        )
+                        -
+                        SUM(COALESCE(estimations.total_discount, 0))
+                        +
+                        COALESCE(MAX(labour_totals.total_labour), 0)
+                    )
+                    *
+                    MAX(COALESCE(estimations.temesa_fee, 0))
+                ) AS temesa_amount
+            '),
+
+            // Total before VAT
+            DB::raw('
                 (
                     (
                         SUM(
@@ -442,165 +417,167 @@ $estimationTotals = DB::table('estimations')
                     (
                         1 + MAX(COALESCE(estimations.temesa_fee, 0))
                     )
-                )
-                *
-                (
-                    1 + MAX(COALESCE(estimations.vat_amount, 0))
-                )
-            ) AS grand_total_amount
-        ')
-    ])
-     ->where('estimations.branch_id', Auth::user()->branch_id)
-    // ->whereNotNull('estimations.profoma_invoice')
-    ->groupBy('estimations.reference');
+                ) AS total_before_vat
+            ')
+        ])
+        ->where('estimations.branch_id', $branchId)
+        ->groupBy('estimations.reference');
 
+    /*
+    |--------------------------------------------------------------------------
+    | 4. Get all invoices
+    |--------------------------------------------------------------------------
+    */
+    $sales = DB::table('invoices')
 
-/*
-|--------------------------------------------------------------------------
-| 3. Get ALL invoices
-|--------------------------------------------------------------------------
-*/
-$sales = DB::table('invoices')
+        ->leftJoinSub($estimationTotals, 'est', function ($join) {
+            $join->on(
+                'est.reference',
+                '=',
+                'invoices.estimate_ref'
+            );
+        })
 
-    ->leftJoinSub($estimationTotals, 'est', function ($join) {
-        $join->on(
+        ->leftJoin('clients', 'clients.id', '=', 'invoices.client_id')
+        ->leftJoin('users', 'users.id', '=', 'invoices.user_id')
+
+        ->select([
+            'invoices.id',
+            'invoices.invoice_number',
+            'invoices.created_date',
+            'invoices.estimate_ref',
+            'invoices.client_id',
+            'invoices.user_id',
+
+            // VAT rate comes directly from invoices
+            'invoices.vat_amount',
+
+            // Client information
+            'clients.client_name',
+            'clients.place',
+
+            // User information
+            'users.fname',
+            'users.lname',
+
+            // Estimation information
+            'est.profoma_invoice',
+            'est.model',
+            'est.job_card_no',
+            'est.customer_name',
+            'est.vehicle_reg',
             'est.reference',
-            '=',
-            'invoices.estimate_ref'
-        );
-    })
 
-    ->leftJoin('clients', 'clients.id', '=', 'invoices.client_id')
+            // Materials
+            DB::raw('
+                CAST(COALESCE(est.total_materials, 0) AS DECIMAL(18,2))
+                AS total_materials
+            '),
 
-    ->leftJoin('users', 'users.id', '=', 'invoices.user_id')
+            // Discount
+            DB::raw('
+                CAST(COALESCE(est.total_discount, 0) AS DECIMAL(18,2))
+                AS total_discount
+            '),
 
-    ->select([
-        'invoices.id',
-        'invoices.invoice_number',
-        'invoices.created_date',
-        'invoices.estimate_ref',
-        'invoices.client_id',
-        'invoices.user_id',
+            // Labour
+            DB::raw('
+                CAST(COALESCE(est.total_labour, 0) AS DECIMAL(18,2))
+                AS total_labour
+            '),
 
-        // Client information
-        'clients.client_name',
-        'clients.place',
+            // TEMESA
+            DB::raw('
+                CAST(COALESCE(est.temesa_amount, 0) AS DECIMAL(18,2))
+                AS temesa_amount
+            '),
 
-        // User information
-        'users.fname',
-        'users.lname',
+            // Total before VAT
+            DB::raw('
+                CAST(COALESCE(est.total_before_vat, 0) AS DECIMAL(18,2))
+                AS total_before_vat
+            '),
 
-        // Estimation information
-        'est.profoma_invoice',
-        'est.model',
-        'est.job_card_no',
-        'est.customer_name',
-        'est.vehicle_reg',
-         'est.reference',
-        // Materials
-        DB::raw('
-            CAST(COALESCE(est.total_materials, 0) AS DECIMAL(18,2))
-            AS total_materials
-        '),
+            // VAT amount = total before VAT * invoice VAT rate
+            DB::raw('
+                CAST(
+                    COALESCE(est.total_before_vat, 0) *
+                    COALESCE(invoices.vat_amount, 0)
+                    AS DECIMAL(18,2)
+                ) AS vat_total
+            '),
 
-        // Discount
-        DB::raw('
-            CAST(COALESCE(est.total_discount, 0) AS DECIMAL(18,2))
-            AS total_discount
-        '),
+            // Grand total including invoice VAT
+            DB::raw('
+                CAST(
+                    COALESCE(est.total_before_vat, 0) *
+                    (
+                        1 + COALESCE(invoices.vat_amount, 0)
+                    )
+                    AS DECIMAL(18,2)
+                ) AS grand_total_amount
+            ')
+        ])
 
-        // Labour
-        DB::raw('
-            CAST(COALESCE(est.total_labour, 0) AS DECIMAL(18,2))
-            AS total_labour
-        '),
+        ->where('invoices.branch_id', $branchId)
 
-        // TEMESA
-        DB::raw('
-            CAST(COALESCE(est.temesa_amount, 0) AS DECIMAL(18,2))
-            AS temesa_amount
-        '),
+        ->orderByDesc('invoices.created_date')
+        ->orderByDesc('invoices.id')
+        ->get();
 
-        // Total before VAT
-        DB::raw('
-            CAST(COALESCE(est.total_before_vat, 0) AS DECIMAL(18,2))
-            AS total_before_vat
-        '),
+    /*
+    |--------------------------------------------------------------------------
+    | 5. Invoice summary
+    |--------------------------------------------------------------------------
+    */
+    $invoiceCount = $sales->count();
 
-        // Grand total = invoice amount
-        DB::raw('
-            CAST(COALESCE(est.grand_total_amount, 0) AS DECIMAL(18,2))
-            AS grand_total_amount
-        ')
-    ])
+    $totalInvoiced = $sales->sum(function ($invoice) {
+        return (float) $invoice->grand_total_amount;
+    });
 
-    ->where('invoices.branch_id', $branchId)
+    $zeroValueCount = $sales->filter(function ($invoice) {
+        return (float) $invoice->grand_total_amount <= 0;
+    })->count();
 
-    ->orderByDesc('invoices.created_date')
-    ->orderByDesc('invoices.id')
-    ->get();
+    $invLabel = $invoiceCount === 1 ? 'invoice' : 'invoices';
 
-
-/*
-|--------------------------------------------------------------------------
-| 4. Invoice summary
-|--------------------------------------------------------------------------
-*/
-$invoiceCount = $sales->count();
-
-$totalInvoiced = $sales->sum(function ($invoice) {
-    return (float) $invoice->grand_total_amount;
-});
-
-$zeroValueCount = $sales->filter(function ($invoice) {
-    return (float) $invoice->grand_total_amount <= 0;
-})->count();
-
-$invLabel = $invoiceCount === 1 ? 'invoice' : 'invoices';
-
-
-/*
-|--------------------------------------------------------------------------
-| 5. Other page data
-|--------------------------------------------------------------------------
-*/
+    /*
+    |--------------------------------------------------------------------------
+    | 6. Permissions
+    |--------------------------------------------------------------------------
+    */
     $modules = Module::with('permissions')->get();
 
-$assigned_permissions = $role->permissions
-    ->pluck('id')
-    ->map(fn($id) => (int) $id)
-    ->toArray();
+    $assigned_permissions = $role->permissions
+        ->pluck('id')
+        ->map(fn($id) => (int) $id)
+        ->toArray();
 
-$permission_lookup = $modules->flatMap(function ($module) {
-    return $module->permissions->mapWithKeys(function ($permission) {
-        return [
-            strtolower($permission->name) => (int) $permission->id
-        ];
+    $permission_lookup = $modules->flatMap(function ($module) {
+        return $module->permissions->mapWithKeys(function ($permission) {
+            return [
+                strtolower($permission->name) => (int) $permission->id
+            ];
+        });
     });
-});
 
-$clients = DB::table('clients')
-    ->where('branch_id', $branchId)
-    ->get();
-
-
-/*
-|--------------------------------------------------------------------------
-| 6. Return view
-|--------------------------------------------------------------------------
-*/
-return view('estimations.all-invoices', compact(
-    'sales',
-    'role',
-    'clients',
-    'products',
-    'labours',
-    'modules',
-    'assigned_permissions',
-    'permission_lookup'
-));
-
-    }
+    /*
+    |--------------------------------------------------------------------------
+    | 7. Return view
+    |--------------------------------------------------------------------------
+    */
+    return view('estimations.all-invoices', compact(
+        'sales',
+        'role',
+        'clients',
+        'products',
+        'labours',
+        'modules',
+        'assigned_permissions',
+        'permission_lookup'
+    ));
+}
 // $sales = DB::table('estimations')
 //     ->select([
 
@@ -1097,7 +1074,7 @@ public function exportEstimationsPdf(Request $request)
                     ->where('estimations.reference', '=', $id)
                     ->where('estimations.branch_id', Auth::user()->branch_id)
                     ->get();
-
+                    
        $total_sales = DB::table('estimations')
                      ->where('reference', $id)
                      ->where('estimations.branch_id', Auth::user()->branch_id)
@@ -1151,7 +1128,7 @@ public function exportEstimationsPdf(Request $request)
        
 
         $temesa_fee =  ($sales[0]->temesa_fee ?? 0) * ($total_sales + $total_labours);
-
+        
          if($sales[0]->vat_amount == '0') {
             $vat_charges = 0.00;
         } else {
@@ -1936,100 +1913,258 @@ public function deleteEstimations($id)
         ->with('message', 'Estimation deleted successfully.');
 }
 
+// public function getInvoice($reference)
+// {
+//     $branchId = Auth::user()->branch_id;
+
+//     /* ============================================================
+//      | 1. Next invoice number (scoped to branch)
+//      | ============================================================ */
+//     $lastInvoice = DB::table('invoices')
+//         ->where('branch_id', $branchId)
+//         ->max('invoice_number');
+
+//     $invoice_no   = $lastInvoice ? ((int) $lastInvoice + 1) : 1;
+//     $reference_id = date('YdHis');
+
+//     /* ============================================================
+//      | 2. Load job_card + estimations (including vat + temesa rates)
+//      | ============================================================ */
+//     $row = DB::table('job_cards')
+//         ->select(
+//             'job_cards.*',
+//             'estimations.reference   as estimate_reference',
+//             'estimations.client_name as estimation_client_id',
+//             'estimations.vehicle_reg as estimation_vehicle_reg',
+//             'estimations.make        as estimation_make',
+//             'estimations.model       as estimation_model',
+//             'estimations.vat_amount  as estimation_vat_amount',
+//             'estimations.temesa_fee  as estimation_temesa_fee'
+//         )
+//         ->leftJoin('estimations', 'estimations.reference', 'job_cards.estimate_reference')
+//         ->where('job_cards.branch_id', $branchId)
+//         ->where('job_cards.job_card_no', '=', $reference)
+//         ->first();
+
+//     if (!$row) {
+//         return response()->json(['error' => 'Job card not found.'], 404);
+//     }
+
+//     /* ============================================================
+//      | 3. Fallbacks: prefer job_cards, else estimations
+//      | ============================================================ */
+//     $clientId    = $row->client_id         ?? $row->estimation_client_id   ?? '';
+//     $vehicleReg  = $row->vehicle_reg       ?? $row->estimation_vehicle_reg ?? '';
+//     $make        = trim(($row->make ?? $row->estimation_make ?? '') . ' ' .
+//                         ($row->model ?? $row->estimation_model ?? ''));
+//     $estimateRef = $row->estimate_reference ?? '';
+//     $lpoNumber   = $row->lpo_number ?? '';
+
+//     /* ============================================================
+//      | 4. Amount breakdown
+//      |    total_materials = Σ(selling_price × qty)  — from estimations
+//      |    total_labour    = Σ total_amount          — from labour_estimations
+//      |    total_temesa    = (materials + labour) × temesa_rate
+//      |    VAT             = (materials + labour + temesa) × vat_rate
+//      |    grand_total     = materials + labour + temesa + VAT
+//      | ============================================================ */
+
+//     // ---- 4a. Materials — SUM(selling_price × qty) ----
+//     $totalMaterials = (float) DB::table('estimations')
+//         ->where('reference', $estimateRef)
+//         ->where('branch_id', $branchId)
+//         ->sum(DB::raw('selling_price * qty'));
+
+//     // ---- 4b. Labour ----
+//     $totalLabour = (float) DB::table('labour_estimations')
+//         ->where('estimate_reference', $estimateRef)
+//         ->sum('total_amount');
+
+//     // ---- 4c. Rates (fractions: 0 or 0.18 / 0 or 0.08) ----
+//     $vatRate    = (float) ($row->estimation_vat_amount ?? 0);
+//     $temesaRate = (float) ($row->estimation_temesa_fee  ?? 0);
+
+//     // ---- 4d. TEMESA ----
+//     $totalTemesa = ($totalMaterials + $totalLabour) * $temesaRate;
+
+//     // ---- 4e. VAT ----
+//     $vatBase  = $totalMaterials + $totalLabour + $totalTemesa;
+//     $vatTotal = $vatBase * $vatRate;
+
+//     // ---- 4f. Grand total ----
+//     $grandTotal = $totalMaterials + $totalLabour + $totalTemesa + $vatTotal;
+
+//     /* ============================================================
+//      | 5. Account formatting
+//      | ============================================================ */
+//     $accountNo     = (int) ($row->account_no ?? 0);
+//     $accountPrefix = $row->account_prefix ?? '';
+//     if ($accountNo < 10)         $formattedAcc = '00' . $accountNo;
+//     elseif ($accountNo < 100)    $formattedAcc = '0'  . $accountNo;
+//     else                         $formattedAcc = (string) $accountNo;
+
+//     /* ============================================================
+//      | 6. Status badge
+//      | ============================================================ */
+//     $status = (int) ($row->status ?? 0);
+//     if ($status === 0) {
+//         $statusBadge = '<span class="label label-info">In Progress</span>';
+//     } elseif ($status === 1) {
+//         $statusBadge = '<span class="label label-success">Completed</span>';
+//     } else {
+//         $statusBadge = '<span class="label label-warning">Cancelled</span>';
+//     }
+
+//     /* ============================================================
+//      | 7. Response
+//      | ============================================================ */
+//     return response()->json([
+//         'reference_id'  => $reference_id,
+//         'client_id'     => $clientId,
+//         'estimate_ref'  => $estimateRef,
+//         'vehicle_reg'   => $vehicleReg,
+//         'account'       => $accountPrefix . $formattedAcc,
+//         'make'          => $make,
+//         'job_card_no'   => $row->job_card_no ?? '',
+
+//         // ---- Bill amount = GRAND TOTAL ----
+//         'amount'         => $grandTotal,
+
+//         // ---- Breakdown ----
+//         'total_materials' => number_format($totalMaterials, 2, '.', ''),
+//         'total_labour'    => number_format($totalLabour,    2, '.', ''),
+//         'total_temesa'    => number_format($totalTemesa,    2, '.', ''),
+//         'total_vat'       => number_format($vatTotal,       2, '.', ''),
+//         'grand_total'     => number_format($grandTotal,     2, '.', ''),
+
+//         'vat_rate'        => $vatRate,
+//         'temesa_rate'     => $temesaRate,
+
+//         'invoice_no'    => $invoice_no,
+//         'status'        => $status,
+//         'status_badge'  => $statusBadge,
+//         'lpo_number'    => $lpoNumber,
+//     ]);
+// }
+
+
 public function getInvoice($reference)
 {
     $branchId = Auth::user()->branch_id;
 
-    /* ============================================================
-     | 1. Next invoice number (scoped to branch)
-     | ============================================================ */
+    // 1. Generate invoice number
     $lastInvoice = DB::table('invoices')
         ->where('branch_id', $branchId)
         ->max('invoice_number');
 
-    $invoice_no   = $lastInvoice ? ((int) $lastInvoice + 1) : 1;
-    $reference_id = date('YdHis');
+    $invoice_no = $lastInvoice ? ((int) $lastInvoice + 1) : 1;
+    $reference_id = date('YmdHis');
 
-    /* ============================================================
-     | 2. Load job_card + estimations (including vat + temesa rates)
-     | ============================================================ */
+    // 2. Load job card, estimation and client details
     $row = DB::table('job_cards')
         ->select(
             'job_cards.*',
-            'estimations.reference   as estimate_reference',
+            'estimations.reference as estimate_reference',
             'estimations.client_name as estimation_client_id',
             'estimations.vehicle_reg as estimation_vehicle_reg',
-            'estimations.make        as estimation_make',
-            'estimations.model       as estimation_model',
-            'estimations.vat_amount  as estimation_vat_amount',
-            'estimations.temesa_fee  as estimation_temesa_fee'
+            'estimations.make as estimation_make',
+            'estimations.model as estimation_model',
+            'estimations.vat_amount as estimation_vat_amount',
+            'estimations.temesa_fee as estimation_temesa_fee',
+            DB::raw('COALESCE(job_client.client_name, estimate_client.client_name) as client_name')
         )
-        ->leftJoin('estimations', 'estimations.reference', 'job_cards.estimate_reference')
+        ->leftJoin(
+            'estimations',
+            'estimations.reference',
+            '=',
+            'job_cards.estimate_reference'
+        )
+        ->leftJoin(
+            'clients as job_client',
+            'job_client.id',
+            '=',
+            'job_cards.client_id'
+        )
+        ->leftJoin(
+            'clients as estimate_client',
+            'estimate_client.id',
+            '=',
+            'estimations.client_name'
+        )
         ->where('job_cards.branch_id', $branchId)
-        ->where('job_cards.job_card_no', '=', $reference)
+        ->where('job_cards.job_card_no', $reference)
         ->first();
 
     if (!$row) {
-        return response()->json(['error' => 'Job card not found.'], 404);
+        return response()->json([
+            'error' => 'Job card not found.'
+        ], 404);
     }
 
-    /* ============================================================
-     | 3. Fallbacks: prefer job_cards, else estimations
-     | ============================================================ */
-    $clientId    = $row->client_id         ?? $row->estimation_client_id   ?? '';
-    $vehicleReg  = $row->vehicle_reg       ?? $row->estimation_vehicle_reg ?? '';
-    $make        = trim(($row->make ?? $row->estimation_make ?? '') . ' ' .
-                        ($row->model ?? $row->estimation_model ?? ''));
+    // 3. Client and vehicle details
+    $clientId = $row->client_id
+        ?? $row->estimation_client_id
+        ?? '';
+
+    $clientName = $row->client_name ?? '';
+
+    $vehicleReg = $row->vehicle_reg
+        ?? $row->estimation_vehicle_reg
+        ?? '';
+
+    $make = trim(
+        ($row->make ?? $row->estimation_make ?? '') . ' ' .
+        ($row->model ?? $row->estimation_model ?? '')
+    );
+
     $estimateRef = $row->estimate_reference ?? '';
-    $lpoNumber   = $row->lpo_number ?? '';
+    $lpoNumber = $row->lpo_number ?? '';
 
-    /* ============================================================
-     | 4. Amount breakdown
-     |    total_materials = Σ(selling_price × qty)  — from estimations
-     |    total_labour    = Σ total_amount          — from labour_estimations
-     |    total_temesa    = (materials + labour) × temesa_rate
-     |    VAT             = (materials + labour + temesa) × vat_rate
-     |    grand_total     = materials + labour + temesa + VAT
-     | ============================================================ */
-
-    // ---- 4a. Materials — SUM(selling_price × qty) ----
+    // 4. Calculate materials
     $totalMaterials = (float) DB::table('estimations')
         ->where('reference', $estimateRef)
         ->where('branch_id', $branchId)
         ->sum(DB::raw('selling_price * qty'));
 
-    // ---- 4b. Labour ----
+    // 5. Calculate labour
     $totalLabour = (float) DB::table('labour_estimations')
         ->where('estimate_reference', $estimateRef)
         ->sum('total_amount');
 
-    // ---- 4c. Rates (fractions: 0 or 0.18 / 0 or 0.08) ----
-    $vatRate    = (float) ($row->estimation_vat_amount ?? 0);
-    $temesaRate = (float) ($row->estimation_temesa_fee  ?? 0);
+    // 6. VAT and TEMESA rates
+    // Rates are stored as fractions: 0.18 = 18%
+    $vatRate = (float) ($row->estimation_vat_amount ?? 0);
+    $temesaRate = (float) ($row->estimation_temesa_fee ?? 0);
 
-    // ---- 4d. TEMESA ----
-    $totalTemesa = ($totalMaterials + $totalLabour) * $temesaRate;
+    // 7. TEMESA calculation
+    $temesaBase = $totalMaterials + $totalLabour;
+    $totalTemesa = $temesaBase * $temesaRate;
 
-    // ---- 4e. VAT ----
-    $vatBase  = $totalMaterials + $totalLabour + $totalTemesa;
+    // 8. VAT calculation
+    $vatBase = $totalMaterials + $totalLabour + $totalTemesa;
     $vatTotal = $vatBase * $vatRate;
 
-    // ---- 4f. Grand total ----
-    $grandTotal = $totalMaterials + $totalLabour + $totalTemesa + $vatTotal;
+    // 9. Grand total
+    $grandTotal = $totalMaterials
+        + $totalLabour
+        + $totalTemesa
+        + $vatTotal;
 
-    /* ============================================================
-     | 5. Account formatting
-     | ============================================================ */
-    $accountNo     = (int) ($row->account_no ?? 0);
+    // 10. Account formatting
+    $accountNo = (int) ($row->account_no ?? 0);
     $accountPrefix = $row->account_prefix ?? '';
-    if ($accountNo < 10)         $formattedAcc = '00' . $accountNo;
-    elseif ($accountNo < 100)    $formattedAcc = '0'  . $accountNo;
-    else                         $formattedAcc = (string) $accountNo;
 
-    /* ============================================================
-     | 6. Status badge
-     | ============================================================ */
+    if ($accountNo < 10) {
+        $formattedAcc = '00' . $accountNo;
+    } elseif ($accountNo < 100) {
+        $formattedAcc = '0' . $accountNo;
+    } else {
+        $formattedAcc = (string) $accountNo;
+    }
+
+    // 11. Job card status
     $status = (int) ($row->status ?? 0);
+
     if ($status === 0) {
         $statusBadge = '<span class="label label-info">In Progress</span>';
     } elseif ($status === 1) {
@@ -2038,37 +2173,57 @@ public function getInvoice($reference)
         $statusBadge = '<span class="label label-warning">Cancelled</span>';
     }
 
-    /* ============================================================
-     | 7. Response
-     | ============================================================ */
+    // Load all clients
+$clients = DB::table('clients')
+    ->select('id', 'client_name')
+    ->orderBy('client_name', 'ASC')
+    ->get();
+
+    // 12. JSON response
     return response()->json([
-        'reference_id'  => $reference_id,
-        'client_id'     => $clientId,
-        'estimate_ref'  => $estimateRef,
-        'vehicle_reg'   => $vehicleReg,
-        'account'       => $accountPrefix . $formattedAcc,
-        'make'          => $make,
-        'job_card_no'   => $row->job_card_no ?? '',
 
-        // ---- Bill amount = GRAND TOTAL ----
-        'amount'         => $grandTotal,
+        'reference_id' => $reference_id,
 
-        // ---- Breakdown ----
+        // Client information
+        'client_id' => $clientId,
+        'client_name' => $clientName,
+
+        // Vehicle information
+        'estimate_ref' => $estimateRef,
+        'vehicle_reg' => $vehicleReg,
+        'make' => $make,
+
+        'account' => $accountPrefix . $formattedAcc,
+        'job_card_no' => $row->job_card_no ?? '',
+
+        'clients' => $clients,
+        // Amounts
+        'amount' => number_format($grandTotal, 2, '.', ''),
+
+        // Financial breakdown
         'total_materials' => number_format($totalMaterials, 2, '.', ''),
-        'total_labour'    => number_format($totalLabour,    2, '.', ''),
-        'total_temesa'    => number_format($totalTemesa,    2, '.', ''),
-        'total_vat'       => number_format($vatTotal,       2, '.', ''),
-        'grand_total'     => number_format($grandTotal,     2, '.', ''),
+        'total_labour' => number_format($totalLabour, 2, '.', ''),
+        'total_temesa' => number_format($totalTemesa, 2, '.', ''),
+        'total_vat' => number_format($vatTotal, 2, '.', ''),
+        'grand_total' => number_format($grandTotal, 2, '.', ''),
 
-        'vat_rate'        => $vatRate,
-        'temesa_rate'     => $temesaRate,
+        // Rates
+        'vat_rate' => $vatRate,
+        'vat_percentage' => $vatRate * 100,
+        'temesa_rate' => $temesaRate,
+        'temesa_percentage' => $temesaRate * 100,
 
-        'invoice_no'    => $invoice_no,
-        'status'        => $status,
-        'status_badge'  => $statusBadge,
-        'lpo_number'    => $lpoNumber,
+        // VAT calculation base
+        'vat_base' => number_format($vatBase, 2, '.', ''),
+
+        // Invoice details
+        'invoice_no' => $invoice_no,
+        'status' => $status,
+        'status_badge' => $statusBadge,
+        'lpo_number' => $lpoNumber,
     ]);
 }
+
 
      public function saveInvoice(Request $request) {
 
@@ -2108,7 +2263,8 @@ public function getInvoice($reference)
             'swift_code' => $request->swift_code,
             'payment_status' => 0,
             'created_date' => $date,
-            'lpo_no' => $request->lpo_number
+            'lpo_no' => $request->lpo_number,
+            'vat_amount' => $request->vat_amount
         ]);
     
         DB::table('job_cards')
@@ -2376,7 +2532,7 @@ public function getInvoice($reference)
             $settings= DB::table('general_settings')->select('business_name', 'logo_file', 'type', 'address')->get();
        
               $sales = DB::table('estimations')
-                          ->select('items.item_name', 'estimations.vat_amount', 
+                          ->select('items.item_name', 'invoices.vat_amount', 
                               'estimations.account_no', 'estimations.account_prefix', 'brands.title', 
                               'invoices.invoice_number', 'products.purchase_unit',
                                'estimations.discount', 'invoices.bank_name', 'invoices.account_number',

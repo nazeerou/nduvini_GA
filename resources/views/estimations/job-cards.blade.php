@@ -848,12 +848,12 @@
         margin-bottom: 24px;
     }
 
-    #createInvoiceModal .ci-section-heading {
-        display: flex;
+    #createInvoiceModal .ci-section-heading1 {
+        /* display: flex; */
         align-items: center;
         gap: 12px;
         padding-bottom: 17px;
-        margin-bottom: 19px;
+        margin-bottom: 17px;
         border-bottom: 1px solid #edf0f2;
     }
 
@@ -1848,18 +1848,21 @@
 
                         {{-- Invoice Information --}}
                         <div class="ci-section">
-
                             <div class="ci-section-heading">
-                                <div class="ci-section-icon">
-                                    <i class="fa fa-file-text-o"></i>
-                                </div>
 
-                                <div>
-                                    <h5>Invoice Information</h5>
-                                    <small>Basic details of the invoice</small>
-                                </div>
+                                 <div class="row">
+                                 <div class="col-md-6">
+                               <div class="form-group">
+                                <label>Client Name</label>
+                                <select name="client_id" id="client_id" class="form-control select2">
+                                    <option value="">Select Client</option>
+                                </select>
+                            </div>
+                            </div>
+                        </div>
                             </div>
 
+                           
                             <div class="row">
 
                                 <div class="col-md-3 col-sm-6">
@@ -1916,7 +1919,7 @@
 
                             {{-- LPO Information --}}
                             <div class="row">
-                                <div class="col-md-6 col-sm-12">
+                                <div class="col-md-4 col-sm-12">
                                     <div class="form-group ci-form-group">
                                         <label for="ci_lpo_number">
                                             LPO Number
@@ -1930,6 +1933,24 @@
                                                placeholder="Enter Local Purchase Order number">
                                     </div>
                                 </div>
+                                <div class="col-md-6">
+                                    <div class="form-group ci-form-group">
+                                        <label for="ci_lpo_number"> VAT (18%) </label>
+                               <div class="vat-wrapper">
+                                 <br/>
+                                <div class="radio radio-info radio-inline">
+                                    <input type="radio" id="vat_with"
+                                           name="vat_amount" value="0.18">
+                                    <label for="vat_with">With VAT</label>
+                                </div>
+
+                                <div class="radio radio-inline">
+                                    <input type="radio" id="vat_without"
+                                           name="vat_amount" value="0">
+                                    <label for="vat_without">Without VAT</label>
+                                </div>
+                            </div>
+                        </div>
                             </div>
 
                         </div>
@@ -2854,6 +2875,36 @@
                 if ($('#ci_invoice_no').length) {
                     $('#ci_invoice_no').val(data.invoice_no);
                 }
+
+// Populate clients dropdown
+let clientSelect = $('#client_id');
+
+clientSelect.empty();
+clientSelect.append(
+    new Option('Select Client', '', false, false)
+);
+
+$.each(data.clients, function(index, client) {
+    clientSelect.append(
+        new Option(
+            client.client_name,
+            client.id,
+            false,
+            false
+        )
+    );
+});
+
+// Select the original job card client by default
+clientSelect.val(data.client_id).trigger('change');
+
+                // VAT radio
+                 var vatValue = parseFloat(data.vat_rate);
+                 if (!isNaN(vatValue) && vatValue > 0) {
+                     $('#vat_with').prop('checked', true);
+                 } else {
+                     $('#vat_without').prop('checked', true);
+                 }
 
                 $('#ci_status').html(data.status_badge || '');
                 $('#ci_lpo_number').val(data.lpo_number || '');
