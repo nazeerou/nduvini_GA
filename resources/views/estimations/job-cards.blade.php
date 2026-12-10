@@ -2076,7 +2076,6 @@
 </div>
 
 
-
 <!-- ============ CREATE DELIVERY MODAL ============ -->
 <div class="modal fade" id="deliveryModal" tabindex="-1"
      role="dialog" aria-labelledby="deliveryModalLabel">
@@ -2197,7 +2196,6 @@
 
         </div>
     </div>
-</div>
 </div>
 
 
@@ -2344,7 +2342,7 @@
         </div>
     </div>
 </div>
-</div>
+
 <script>
     /* ============================================================
      * Delivery modal (unchanged behaviour)
@@ -2840,20 +2838,46 @@
     $(document).on('click', '.create-invoice-btn', function (e) {
         e.preventDefault();
 
-                var baseUrl = '{{ url('/') }}/';
+        var baseUrl = '{{ url('/') }}/';
 
         var jobCardNo = $(this).data('job-card');
-        if (!jobCardNo) return;
+
+        // HARDENED: If no job card number is available, give feedback
+        // instead of silently failing (this was the "modal not showing" cause
+        // when a completed job had an empty job_card_no).
+        if (jobCardNo === undefined || jobCardNo === null || String(jobCardNo).trim() === '') {
+            if (window.swal) {
+                swal("Cannot Open Invoice Form",
+                     "This job card does not have a job card number assigned. Please assign one first.",
+                     "warning");
+            } else {
+                alert('This job card does not have a job card number assigned.');
+            }
+            return;
+        }
 
         var $modal = $('#createInvoiceModal');
         var $form  = $('#createInvoiceForm');
 
-        // Reset modal to loading state
-        $form[0].reset();
-        $('#ci_status').empty();
-        $('#ci_submit_btn').prop('disabled', true);
-        $('#ciForm').hide();
-        $('#ciLoader').show();
+        if (!$modal.length) {
+            console.error('Create Invoice modal (#createInvoiceModal) not found in DOM.');
+            return;
+        }
+
+        // Reset modal to loading state (wrap in try/catch so a single DOM
+        // oddity can never prevent the modal from opening).
+        try {
+            if ($form.length && $form[0]) $form[0].reset();
+            $('#ci_status').empty();
+            $('#ci_submit_btn').prop('disabled', true);
+            $('#ciForm').hide();
+            $('#ciLoader').show();
+        } catch (err) {
+            console.warn('Reset issue before opening invoice modal:', err);
+        }
+
+        // Open the modal FIRST — even if the AJAX below fails,
+        // the user will see the modal open with the loading state.
         $modal.modal('show');
 
         $.ajax({
@@ -2877,35 +2901,28 @@
                     $('#ci_invoice_no').val(data.invoice_no);
                 }
 
-// Populate clients dropdown
-let clientSelect = $('#client_id');
+                // Populate clients dropdown
+                var clientSelect = $('#client_id');
+                clientSelect.empty();
+                clientSelect.append(new Option('Select Client', '', false, false));
 
-clientSelect.empty();
-clientSelect.append(
-    new Option('Select Client', '', false, false)
-);
+                if (data.clients && data.clients.length) {
+                    $.each(data.clients, function (index, client) {
+                        clientSelect.append(
+                            new Option(client.client_name, client.id, false, false)
+                        );
+                    });
+                }
 
-$.each(data.clients, function(index, client) {
-    clientSelect.append(
-        new Option(
-            client.client_name,
-            client.id,
-            false,
-            false
-        )
-    );
-});
-
-// Select the original job card client by default
-clientSelect.val(data.client_id).trigger('change');
+                clientSelect.val(data.client_id).trigger('change');
 
                 // VAT radio
-                 var vatValue = parseFloat(data.vat_rate);
-                 if (!isNaN(vatValue) && vatValue > 0) {
-                     $('#vat_with').prop('checked', true);
-                 } else {
-                     $('#vat_without').prop('checked', true);
-                 }
+                var vatValue = parseFloat(data.vat_rate);
+                if (!isNaN(vatValue) && vatValue > 0) {
+                    $('#vat_with').prop('checked', true);
+                } else {
+                    $('#vat_without').prop('checked', true);
+                }
 
                 $('#ci_status').html(data.status_badge || '');
                 $('#ci_lpo_number').val(data.lpo_number || '');
