@@ -1624,7 +1624,7 @@
                         <div class="est-spinner"></div>
                     </div>
 
-                    <div class="est-wrap-table">
+                    <div class="est-wrap est-wrap-table">
                         <table id="datatable" class="table table-striped table-bordered">
                             <thead>
                                 <tr>
@@ -1729,7 +1729,7 @@
                                             @if ($workStatus === 0)
                                                 <button type="button"
                                                         class="est-row-act est-row-act-delivery"
-                                                        onclick="openDeliveryModal('{{ $product->job_card_no }}', '{{ $workStatus }}')">
+                                                        onclick="openDeliveryModal(@json($product->job_card_no), {{ (int) $workStatus }})">
                                                     <i class="fa fa-truck"></i> Create Delivery
                                                 </button>
                                             @elseif ($workStatus === 1)
@@ -1840,7 +1840,7 @@
 
                         {{-- Hidden Fields --}}
                         <input type="hidden" name="reference" id="ci_reference">
-                        <input type="hidden" name="client_id" id="ci_client_id">
+                        <input type="hidden" id="ci_client_id">
                         <input type="hidden" name="estimate_ref" id="ci_estimate_ref">
                         <input type="hidden" name="vehicle_reg" id="ci_vehicle_reg">
                         <input type="hidden" name="account" id="ci_account">
@@ -2076,6 +2076,7 @@
 </div>
 
 
+
 <!-- ============ CREATE DELIVERY MODAL ============ -->
 <div class="modal fade" id="deliveryModal" tabindex="-1"
      role="dialog" aria-labelledby="deliveryModalLabel">
@@ -2126,7 +2127,7 @@
 
                                     <input type="text"
                                            name="job_card_no"
-                                           id="job_card_no"
+                                           id="delivery_job_card_no"
                                            readonly
                                            class="form-control">
                                 </div>
@@ -2197,6 +2198,7 @@
         </div>
     </div>
 </div>
+</div>
 
 
 {{-- ===================== EDIT DELIVERY NOTE MODAL ===================== --}}
@@ -2257,7 +2259,7 @@
 
                             <input type="text"
                                    name="job_card_no"
-                                   id="job_card_no"
+                                   id="edit_job_card_no"
                                    class="form-control job_card_no"
                                    placeholder="Job Card Number"
                                    readonly>
@@ -2342,13 +2344,13 @@
         </div>
     </div>
 </div>
-
+</div>
 <script>
     /* ============================================================
      * Delivery modal (unchanged behaviour)
      * ============================================================ */
     function openDeliveryModal(jobCardNo, status) {
-        $('#job_card_no').val(jobCardNo);
+        $('#delivery_job_card_no').val(jobCardNo);
         let statusLabel = '';
         switch (parseInt(status)) {
             case 0: statusLabel = '<span class="label label-info">In Progress</span>'; break;
@@ -2370,7 +2372,7 @@
         $('.edit_delivery').click(function () {
             var reference_no = $(this).data('id');
             $.ajax({
-                url: `job-cards/delivery-note/edit/${reference_no}`,
+                url: baseUrl + 'job-cards/delivery-note/edit/' + encodeURIComponent(reference_no),
                 type: "GET",
                 success: function (response) {
                     $('#edit_sale_modal').modal('show');
@@ -2436,8 +2438,9 @@
                 dropdownParent: $('body')
             });
             $('.est-filter-field').addClass('select2-active');
-            $sel.on('select2:open',  function () { $('.est-filter-field').addClass('is-focused'); });
-            $sel.on('select2:close', function () { $('.est-filter-field').removeClass('is-focused'); });
+            $sel.off('.jobCardFilter')
+                .on('select2:open.jobCardFilter', function () { $('.est-filter-field').addClass('is-focused'); })
+                .on('select2:close.jobCardFilter', function () { $('.est-filter-field').removeClass('is-focused'); });
         }
 
         function rebuildFilterSelect() {
@@ -2838,46 +2841,22 @@
     $(document).on('click', '.create-invoice-btn', function (e) {
         e.preventDefault();
 
-        var baseUrl = '{{ url('/') }}/';
+                var baseUrl = '{{ url('/') }}/';
 
         var jobCardNo = $(this).data('job-card');
-
-        // HARDENED: If no job card number is available, give feedback
-        // instead of silently failing (this was the "modal not showing" cause
-        // when a completed job had an empty job_card_no).
-        if (jobCardNo === undefined || jobCardNo === null || String(jobCardNo).trim() === '') {
-            if (window.swal) {
-                swal("Cannot Open Invoice Form",
-                     "This job card does not have a job card number assigned. Please assign one first.",
-                     "warning");
-            } else {
-                alert('This job card does not have a job card number assigned.');
-            }
-            return;
-        }
+        if (!jobCardNo) return;
 
         var $modal = $('#createInvoiceModal');
         var $form  = $('#createInvoiceForm');
 
-        if (!$modal.length) {
-            console.error('Create Invoice modal (#createInvoiceModal) not found in DOM.');
-            return;
+        // Reset modal to loading state
+        if ($form.length && $form[0]) {
+            $form[0].reset();
         }
-
-        // Reset modal to loading state (wrap in try/catch so a single DOM
-        // oddity can never prevent the modal from opening).
-        try {
-            if ($form.length && $form[0]) $form[0].reset();
-            $('#ci_status').empty();
-            $('#ci_submit_btn').prop('disabled', true);
-            $('#ciForm').hide();
-            $('#ciLoader').show();
-        } catch (err) {
-            console.warn('Reset issue before opening invoice modal:', err);
-        }
-
-        // Open the modal FIRST — even if the AJAX below fails,
-        // the user will see the modal open with the loading state.
+        $('#ci_status').empty();
+        $('#ci_submit_btn').prop('disabled', true);
+        $('#ciForm').hide();
+        $('#ciLoader').show();
         $modal.modal('show');
 
         $.ajax({
@@ -2901,28 +2880,35 @@
                     $('#ci_invoice_no').val(data.invoice_no);
                 }
 
-                // Populate clients dropdown
-                var clientSelect = $('#client_id');
-                clientSelect.empty();
-                clientSelect.append(new Option('Select Client', '', false, false));
+// Populate clients dropdown
+let clientSelect = $('#client_id');
 
-                if (data.clients && data.clients.length) {
-                    $.each(data.clients, function (index, client) {
-                        clientSelect.append(
-                            new Option(client.client_name, client.id, false, false)
-                        );
-                    });
-                }
+clientSelect.empty();
+clientSelect.append(
+    new Option('Select Client', '', false, false)
+);
 
-                clientSelect.val(data.client_id).trigger('change');
+$.each(data.clients || [], function(index, client) {
+    clientSelect.append(
+        new Option(
+            client.client_name,
+            client.id,
+            false,
+            false
+        )
+    );
+});
+
+// Select the original job card client by default
+clientSelect.val(data.client_id).trigger('change');
 
                 // VAT radio
-                var vatValue = parseFloat(data.vat_rate);
-                if (!isNaN(vatValue) && vatValue > 0) {
-                    $('#vat_with').prop('checked', true);
-                } else {
-                    $('#vat_without').prop('checked', true);
-                }
+                 var vatValue = parseFloat(data.vat_rate);
+                 if (!isNaN(vatValue) && vatValue > 0) {
+                     $('#vat_with').prop('checked', true);
+                 } else {
+                     $('#vat_without').prop('checked', true);
+                 }
 
                 $('#ci_status').html(data.status_badge || '');
                 $('#ci_lpo_number').val(data.lpo_number || '');
