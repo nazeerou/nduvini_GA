@@ -2198,6 +2198,7 @@
         </div>
     </div>
 </div>
+</div>
 
 
 {{-- ===================== EDIT DELIVERY NOTE MODAL ===================== --}}
@@ -2343,7 +2344,7 @@
         </div>
     </div>
 </div>
-
+</div>
 <script>
     /* ============================================================
      * Delivery modal (unchanged behaviour)
