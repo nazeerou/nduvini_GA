@@ -2074,7 +2074,7 @@
         </div>
     </div>
 </div>
-
+</div>
 
 <!-- ============ CREATE DELIVERY MODAL ============ -->
 <div class="modal fade" id="deliveryModal" tabindex="-1"
@@ -2197,7 +2197,7 @@
         </div>
     </div>
 </div>
-
+</div>
 
 {{-- ===================== EDIT DELIVERY NOTE MODAL ===================== --}}
 <div class="modal fade bs-example-modal-md"
@@ -2341,6 +2341,7 @@
             </div>
         </div>
     </div>
+</div>
 </div>
 
 <script>
