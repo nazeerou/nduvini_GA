@@ -1156,7 +1156,7 @@ public function exportEstimationsPdf(Request $request)
                         'estimations.model as emodel', 'estimations.make as emake', 'estimations.chassis', 
                         'estimations.milleage', 'estimations.qty', 'job_cards.invoice_no', 
                         'estimations.valid_estimate_date', 'job_cards.created_date', 'clients.client_name as client_name',
-                         'clients.place', 'estimations.reference', 'estimations.client_name as client', 
+                         'clients.place', 'estimations.reference', 'estimations.customer_name', 
                        'products.model')
                       ->join('products', 'products.pid', '=', 'estimations.product_id')
                       ->join('items', 'items.id', 'products.product_id')
